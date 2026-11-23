@@ -358,15 +358,15 @@ export function ProductCard({
           style={anim}
         >
           <button onClick={onOpen} className="flex w-full min-w-0 flex-1 flex-col text-left">
-            <div className="relative grid aspect-square place-items-center overflow-hidden rounded-xl">
-              {img("max-h-[82%] w-auto object-contain")}
-              <PackBadge product={product} className="absolute top-1.5 left-1.5 bg-secondary/90 text-muted-foreground" />
+            <div className="product-tile relative grid aspect-square place-items-center overflow-hidden rounded-xl">
+              {img("max-h-[78%] w-auto object-contain drop-shadow-[0_8px_12px_rgba(13,42,110,0.18)]")}
+              <PackBadge product={product} className="absolute top-1.5 left-1.5 bg-background/90 text-brand" />
             </div>
             <div className="mt-2.5 min-h-0 flex-1">
               <Texts product={product} tone="light" />
             </div>
           </button>
-          <div className="mt-2.5 flex items-center justify-between gap-1">
+          <div className="mt-2.5 flex items-end justify-between gap-1.5">
             <Price product={product} tone="light" />
             <AddButton product={product} onAdd={onAdd} tone="light" />
           </div>

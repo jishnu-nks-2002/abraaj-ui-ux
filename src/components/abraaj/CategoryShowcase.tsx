@@ -213,11 +213,11 @@ export function DealCard({
         className="w-full min-w-0 text-left"
       >
         {/* Product image */}
-        <div className="grid h-[clamp(7.5rem,32vw,9.5rem)] place-items-center overflow-hidden rounded-xl px-2 pt-6 pb-1">
+        <div className="product-tile grid h-[clamp(7.5rem,32vw,9.5rem)] place-items-center overflow-hidden rounded-xl px-2 pt-7 pb-2">
           <img
             src={product.image}
             alt={product.name}
-            className="max-h-full w-auto object-contain"
+            className="max-h-full w-auto object-contain drop-shadow-[0_8px_12px_rgba(13,42,110,0.18)]"
           />
         </div>
 
@@ -244,7 +244,7 @@ export function DealCard({
           type="button"
           onClick={() => setPurchaseType("onetime")}
           aria-pressed={purchaseType === "onetime"}
-          className={`grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-1.5 px-2 py-1.5 text-left transition-colors xs:px-2.5 ${
+          className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-0.5 px-2 py-1.5 text-left transition-colors xs:px-2.5 ${
             purchaseType === "onetime" ? "bg-brand-soft" : ""
           }`}
         >
@@ -262,18 +262,17 @@ export function DealCard({
           </span>
 
           {/* Label */}
-          <span className="min-w-0 text-f-2xs text-muted-foreground">
+          <span className="min-w-0 truncate text-f-2xs font-semibold text-muted-foreground">
             One time
           </span>
 
-          {/* Price */}
-          <span className="shrink-0 text-right leading-tight">
-            <span className="block text-f-2xs text-muted-foreground line-through">
-              {money(was)}
-            </span>
-
-            <span className="text-f-xs font-extrabold text-foreground">
+          {/* Price — own line so it never runs into the label */}
+          <span className="col-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1.5 leading-tight">
+            <span className="text-f-xs font-extrabold whitespace-nowrap text-foreground">
               KWD {money(oneTime)}
+            </span>
+            <span className="text-f-2xs whitespace-nowrap text-muted-foreground line-through">
+              {money(was)}
             </span>
           </span>
         </button>
@@ -283,13 +282,13 @@ export function DealCard({
           type="button"
           onClick={() => setPurchaseType("subscribe")}
           aria-pressed={purchaseType === "subscribe"}
-          className={`grid w-full grid-cols-[auto_1fr_auto] items-start gap-x-1.5 gap-y-0.5 border-t border-border px-2 py-1.5 text-left transition-colors xs:px-2.5 ${
+          className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-0.5 border-t border-border px-2 py-1.5 text-left transition-colors xs:px-2.5 ${
             purchaseType === "subscribe" ? "bg-brand-soft" : ""
           }`}
         >
           {/* Radio */}
           <span
-            className={`mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border-2 ${
+            className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border-2 ${
               purchaseType === "subscribe"
                 ? "border-brand"
                 : "border-border"
@@ -301,16 +300,15 @@ export function DealCard({
           </span>
 
           {/* Label + info icon */}
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
+          <span className="flex min-w-0 items-center gap-1">
             <span className="text-f-2xs leading-tight font-semibold text-foreground">
               Subscribe &amp; save
             </span>
-
             <Info className="h-3 w-3 shrink-0 text-brand" />
           </span>
 
           {/* Subscription price */}
-          <span className="shrink-0 text-f-xs font-extrabold text-brand">
+          <span className="col-start-2 text-f-xs leading-tight font-extrabold whitespace-nowrap text-brand">
             KWD {money(sub)}
           </span>
         </button>

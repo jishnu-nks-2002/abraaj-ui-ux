@@ -131,8 +131,36 @@ export type OrderItem = {
 };
 
 export type Customer = { name: string; phone: string; email: string };
-export type Address = { line: string; city: string; state: string; pincode: string };
-export type PaymentMethod = "card" | "apple" | "cash";
+export type Address = {
+  line: string;
+  city: string;
+  state: string;
+  pincode: string;
+  /** Kuwait-style address parts (newer orders). `line` always holds the full one-line address. */
+  label?: string;
+  area?: string;
+  block?: string;
+  street?: string;
+  avenue?: string;
+  building?: string;
+  floor?: string;
+  flat?: string;
+};
+
+/** "Salmiya, Block 10, Street Essa al Qatami, Avenue 22, Building# 3, Floor 2, Flat 9" */
+export function formatKuwaitAddress(a: Partial<Address>) {
+  const parts = [
+    a.area?.trim(),
+    a.block?.trim() && `Block ${a.block.trim()}`,
+    a.street?.trim() && (/^street\b/i.test(a.street.trim()) ? a.street.trim() : `Street ${a.street.trim()}`),
+    a.avenue?.trim() && `Avenue ${a.avenue.trim()}`,
+    a.building?.trim() && `Building# ${a.building.trim()}`,
+    a.floor?.trim() && `Floor ${a.floor.trim()}`,
+    a.flat?.trim() && `Flat ${a.flat.trim()}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : (a.line ?? "");
+}
+export type PaymentMethod = "card" | "knet" | "apple" | "cash";
 
 export type Order = {
   id: string;
@@ -153,6 +181,11 @@ export type Order = {
     /** Booklet e-coupons redeemed on this order, and the gallons' value they covered. */
     bookletCoupons?: string[];
     bookletDiscount?: number;
+    /** Points redeemed at checkout and the KWD they took off. */
+    pointsRedeemed?: number;
+    pointsDiscount?: number;
+    /** Part of the total paid from the wallet balance. */
+    walletPaid?: number;
   };
   pointsEarned: number;
 };
@@ -213,7 +246,8 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
 };
 
 export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
-  card: "Saved card",
+  card: "Credit card",
+  knet: "KNET",
   apple: "Apple Pay",
   cash: "Cash on delivery",
 };
@@ -377,7 +411,25 @@ export type CheckoutInput = {
   coupon?: Coupon | null | undefined;
   /** Booklet e-coupon codes to redeem, one per one-time 5 Gallon bottle. */
   bookletCoupons?: string[] | undefined;
+  /** Loyalty points to redeem (1000 points = KWD 1). Capped at the order total. */
+  pointsRedeemed?: number | undefined;
+  /** KWD to take from the wallet. Capped at what is left to pay. */
+  walletAmount?: number | undefined;
 };
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+/** Same rate as the wallet's POINTS_PER_KWD (kept here to avoid an import cycle). */
+const ORDER_POINTS_PER_KWD = 1000;
+
+/** What points and wallet take off a total. Shared by checkout and order creation. */
+export function checkoutDeductions(total: number, points = 0, wallet = 0) {
+  const maxPoints = Math.floor(Math.max(0, total) * ORDER_POINTS_PER_KWD);
+  const pointsUsed = Math.max(0, Math.min(Math.floor(points), maxPoints));
+  const pointsDiscount = r3(pointsUsed / ORDER_POINTS_PER_KWD);
+  const afterPoints = r3(Math.max(0, total - pointsDiscount));
+  const walletPaid = r3(Math.max(0, Math.min(wallet, afterPoints)));
+  return { pointsUsed, pointsDiscount, walletPaid, toPay: r3(afterPoints - walletPaid) };
+}
 
 /** Expected delivery date for a one-time item placed at `placedAt`. */
 export function oneTimeExpectedDate(placedAt = new Date()) {
@@ -488,6 +540,7 @@ function buildItem(line: CartLine, index: number, orderSeq: number, placedAt: Da
 function buildOrder(input: CheckoutInput, seq: number, placedAt: Date, extras: ItemExtras[] = []): Order {
   const pricing = cartPricing(input.lines, input.coupon, input.bookletCoupons?.length ?? 0);
   const redeemed = (input.bookletCoupons ?? []).slice(0, pricing.couponsUsed);
+  const ded = checkoutDeductions(pricing.total, input.pointsRedeemed, input.walletAmount);
   const order: Order = {
     id: `ORD-${seq}`,
     createdAt: placedAt.toISOString(),
@@ -500,7 +553,9 @@ function buildOrder(input: CheckoutInput, seq: number, placedAt: Date, extras: I
       subtotal: pricing.subtotal,
       saving: pricing.saving,
       delivery: pricing.delivery,
-      total: pricing.total,
+      total: r3(pricing.total - ded.pointsDiscount),
+      ...(ded.pointsUsed ? { pointsRedeemed: ded.pointsUsed, pointsDiscount: ded.pointsDiscount } : {}),
+      ...(ded.walletPaid ? { walletPaid: ded.walletPaid } : {}),
       ...(pricing.appliedCoupon
         ? { couponCode: pricing.appliedCoupon.code, couponDiscount: pricing.couponDiscount }
         : {}),

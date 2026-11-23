@@ -65,7 +65,7 @@ export function ProductThumb({ productId, name, size = "md" }: { productId: stri
   const img = byId(productId)?.image;
   const box = size === "sm" ? "h-11 w-11" : "h-14 w-14 xs:h-16 xs:w-16";
   return (
-    <div className={`grid shrink-0 place-items-center rounded-xl bg-secondary/60 ${box}`}>
+    <div className={`product-tile grid shrink-0 place-items-center rounded-xl ${box}`}>
       {img && <img src={img} alt={name} className="max-h-[84%] w-auto object-contain" />}
     </div>
   );

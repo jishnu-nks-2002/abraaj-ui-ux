@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
  * line illustration in an aqua icon chip. The parent decides what a tile does;
  * this component only renders and reports the tile id.
  */
-export type HomeCategoryId = "offers" | "bottles" | "mosque" | "gallons" | "subscription" | "wallet";
+export type HomeCategoryId = "offers" | "bottles" | "mosque" | "gallons" | "subscription" | "coupons";
 
 const tiles: { id: HomeCategoryId; label: string; Icon: () => ReactNode }[] = [
   { id: "offers", label: "Offers", Icon: OffersIcon },
@@ -13,7 +13,7 @@ const tiles: { id: HomeCategoryId; label: string; Icon: () => ReactNode }[] = [
   { id: "mosque", label: "Mosque", Icon: MosqueIcon },
   { id: "gallons", label: "Gallons", Icon: GallonIcon },
   { id: "subscription", label: "Subscription", Icon: SubscriptionIcon },
-  { id: "wallet", label: "Wallet", Icon: WalletIcon },
+  { id: "coupons", label: "E-coupons", Icon: CouponIcon },
 ];
 
 export function HomeCategories({
@@ -179,18 +179,20 @@ function SubscriptionIcon() {
   );
 }
 
-function WalletIcon() {
+function CouponIcon() {
   return (
     <Svg>
-      {/* card peeking out of the wallet */}
-      <path d="M14 18l26-8 3 8" />
-      {/* wallet body */}
-      <path d="M10 20h40a4 4 0 0 1 4 4v28a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4z" />
-      <path d="M10 26h44" />
-      {/* clasp */}
-      <path d="M54 34H42a4 4 0 0 0 0 8h12z" />
-      <circle cx={43} cy={38} r={1.4} />
-      <Mark x={24} y={41} s={1.2} />
+      {/* back coupon */}
+      <path d="M14 12h38a3 3 0 0 1 3 3v6a5 5 0 0 0 0 10" />
+      {/* front coupon with notches */}
+      <path d="M9 20h40a3 3 0 0 1 3 3v6a6 6 0 0 0 0 12v6a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-6a6 6 0 0 0 0-12v-6a3 3 0 0 1 3-3z" />
+      {/* tear line */}
+      <path d="M38 22v4M38 31v4M38 40v4M38 49v-1" />
+      {/* mini gallon */}
+      <path d="M19 27h6v2.5c4 .7 6 2.6 6 5V44a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2v-9.5c0-2.4 2-4.3 6-5z" />
+      <Mark x={22} y={38} s={0.9} />
+      {/* x1 */}
+      <path d="M42 33l4 4M46 33l-4 4" />
     </Svg>
   );
 }

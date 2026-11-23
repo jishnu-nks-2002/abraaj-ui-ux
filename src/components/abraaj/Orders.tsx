@@ -5,6 +5,7 @@ import {
   DELIVERY_STEPS,
   ORDER_STATUS_LABEL,
   PAYMENT_LABEL,
+  formatKuwaitAddress,
   SUBSCRIPTION_STAGE_LABEL,
   SUBSCRIPTION_STATUS_LABEL,
   SUBSCRIPTION_STEPS,
@@ -383,10 +384,19 @@ export function OrderDetailsScreen({
             <p className="mt-2 text-f-xs text-muted-foreground">Nothing to deliver: booklets are issued straight to your account.</p>
           ) : (
             <dl className="mt-2 space-y-1.5 text-f-xs">
-              <InfoRow label="Address" value={address.line} />
-              <InfoRow label="City" value={address.city} />
-              <InfoRow label="State" value={address.state} />
-              <InfoRow label="Pincode" value={address.pincode} />
+              {address.area ? (
+                <>
+                  {address.label && <InfoRow label="Saved as" value={address.label} />}
+                  <InfoRow label="Address" value={formatKuwaitAddress(address)} />
+                </>
+              ) : (
+                <>
+                  <InfoRow label="Address" value={address.line} />
+                  <InfoRow label="City" value={address.city} />
+                  <InfoRow label="State" value={address.state} />
+                  <InfoRow label="Pincode" value={address.pincode} />
+                </>
+              )}
             </dl>
           )}
         </div>
@@ -424,6 +434,16 @@ export function OrderDetailsScreen({
           <SumRow label={`Coupon ${order.pricing.couponCode}`} value={`− ${formatPrice(order.pricing.couponDiscount)}`} accent />
         ) : null}
         <SumRow label="Delivery" value={order.pricing.delivery === 0 ? "Free" : formatPrice(order.pricing.delivery)} />
+        {order.pricing.pointsDiscount ? (
+          <SumRow
+            label={`Points redeemed (${order.pricing.pointsRedeemed})`}
+            value={`− ${formatPrice(order.pricing.pointsDiscount)}`}
+            accent
+          />
+        ) : null}
+        {order.pricing.walletPaid ? (
+          <SumRow label="Paid from wallet" value={formatPrice(order.pricing.walletPaid)} />
+        ) : null}
         {order.pointsEarned > 0 && <SumRow label="Points earned" value={`+${order.pointsEarned}`} accent />}
         <div className="my-2 h-px bg-border" />
         <div className="flex items-center justify-between gap-2">

@@ -1298,13 +1298,95 @@ function BookletCoupons({
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* Shared quantity stepper (− 1 +)                                     */
+/* ------------------------------------------------------------------ */
+
+function QtyStepper({
+  value,
+  min = 1,
+  max,
+  onChange,
+  tone = "light",
+  label,
+}: {
+  value: number;
+  min?: number;
+  max: number;
+  onChange: (n: number) => void;
+  tone?: "light" | "dark";
+  label: string;
+}) {
+  const dark = tone === "dark";
+  const btn = `grid h-10 w-10 shrink-0 place-items-center rounded-xl transition-[transform,opacity] active:scale-90 disabled:opacity-35 disabled:active:scale-100 ${
+    dark ? "bg-white/15 text-white ring-1 ring-white/20" : "bg-background text-brand ring-1 ring-border"
+  }`;
+  return (
+    <div
+      className={`flex items-center gap-1 rounded-2xl p-1 ${dark ? "bg-white/10" : "bg-secondary"}`}
+      role="group"
+      aria-label={label}
+    >
+      <button type="button" className={btn} onClick={() => onChange(value - 1)} disabled={value <= min} aria-label="Decrease">
+        <Minus className="h-4 w-4" />
+      </button>
+      <span
+        className={`min-w-9 text-center text-f-base font-extrabold tabular-nums ${dark ? "text-white" : "text-foreground"}`}
+        aria-live="polite"
+      >
+        {value}
+      </span>
+      <button type="button" className={btn} onClick={() => onChange(value + 1)} disabled={value >= max} aria-label="Increase">
+        <Plus className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+type CouponsTab = "current" | "buy" | "history";
+
+const COUPON_TABS: { id: CouponsTab; label: string }[] = [
+  { id: "current", label: "Current" },
+  { id: "buy", label: "Buy with coupons" },
+  { id: "history", label: "History" },
+];
+
+type HistoryEntry =
+  | { kind: "bought"; at: string; booklet: Booklet }
+  | { kind: "used"; at: string; orderId?: string | undefined; codes: string[]; bookletId: string }
+  | { kind: "expired"; at: string; booklet: Booklet; count: number };
+
+function buildHistory(booklets: Booklet[], now: Date): HistoryEntry[] {
+  const out: HistoryEntry[] = [];
+  for (const b of booklets) {
+    out.push({ kind: "bought", at: b.purchasedAt, booklet: b });
+    // One line per order, so 3 coupons used on one order read as one entry.
+    const byOrder = new Map<string, { at: string; codes: string[]; orderId?: string | undefined }>();
+    for (const c of b.coupons) {
+      if (c.status !== "REDEEMED" || !c.redeemedAt) continue;
+      const key = c.orderId ?? c.redeemedAt;
+      const e = byOrder.get(key) ?? { at: c.redeemedAt, codes: [], orderId: c.orderId };
+      e.codes.push(c.code);
+      if (c.redeemedAt > e.at) e.at = c.redeemedAt;
+      byOrder.set(key, e);
+    }
+    for (const e of byOrder.values()) out.push({ kind: "used", bookletId: b.id, ...e });
+    if (bookletIsExpired(b, now)) {
+      const left = b.coupons.filter((c) => c.status !== "REDEEMED").length;
+      if (left > 0) out.push({ kind: "expired", at: b.expiresAt, booklet: b, count: left });
+    }
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
 /**
  * E-coupons page — one product only: the 20 gallon booklet.
+ * One coupon pays for one 5 Gallon bottle.
  *
- * Simple flow:
- *   1. Buy the booklet (one tap → added to the cart → checkout, issued instantly).
- *   2. Your gallons: see how many prepaid gallons are left and order one with a coupon.
- *   3. Every coupon is listed right on this page (no flip-book viewer).
+ * Three tabs (top left):
+ *   1. Current          — gallons left, buy booklets (− / + / Add to cart), all coupons.
+ *   2. Buy with coupons — choose how many gallons (− / +) and add them to the cart, paid by coupons.
+ *   3. History          — booklets bought, coupons used per order, coupons that expired.
  */
 export function BookletScreen({
   booklets,
@@ -1318,7 +1400,9 @@ export function BookletScreen({
   onUnuse,
   onOpenOrder,
   onBuy,
+  onBuyMany,
   onUseNext,
+  onUseMany,
   onBack,
   appliedPromo: _appliedPromo,
   onApplyPromo: _onApplyPromo,
@@ -1340,7 +1424,11 @@ export function BookletScreen({
   onUnuse: (code: string) => void;
   onOpenOrder: (orderId: string) => void;
   onBuy: (p: Product) => void;
+  /** Adds `qty` booklets to the cart. Falls back to calling onBuy once. */
+  onBuyMany?: (p: Product, qty: number) => void;
   onUseNext: () => void;
+  /** Adds `qty` 5 Gallon bottles to the cart, each paid by one coupon. */
+  onUseMany?: (qty: number) => void;
   onBack: () => void;
   appliedPromo?: string | null;
   onApplyPromo?: (c: Coupon) => void;
@@ -1348,6 +1436,7 @@ export function BookletScreen({
 }) {
   const product = bookletProducts[0]!;
   const spec = product.booklet!;
+  const gallon = byId(GALLON_ID);
   const inCart = cartQty[product.id] ?? 0;
   const fullPrice = gallonPrice() * spec.coupons;
   const saving = bookletSaving(product);
@@ -1361,20 +1450,48 @@ export function BookletScreen({
   const pct = stats.total ? (stats.available / stats.total) * 100 : 0;
   const pickSet = new Set(picks);
   const ordered = [...active, ...expired];
+  // Coupons not already sitting in the cart.
+  const inCartCoupons = picks.length;
+  const free = Math.max(0, stats.available - inCartCoupons);
+
+  const [tab, setTab] = useState<CouponsTab>("current");
+  const [bookletQty, setBookletQty] = useState(1);
+  const [gallonQty, setGallonQty] = useState(1);
+  const history = useMemo(() => buildHistory(booklets, now), [booklets, now]);
+
+  // Keep the gallon count inside what the customer can actually pay for.
+  useEffect(() => {
+    setGallonQty((q) => Math.min(Math.max(1, q), Math.max(1, free)));
+  }, [free]);
 
   useEffect(() => {
     if (!focusBooklet) return;
-    document.getElementById(`booklet-${focusBooklet.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    setTab("current");
+    requestAnimationFrame(() =>
+      document.getElementById(`booklet-${focusBooklet.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
   }, [focusBooklet]);
+
+  function addBooklets() {
+    if (onBuyMany) onBuyMany(product, bookletQty);
+    else onBuy(product);
+    setBookletQty(1);
+  }
+
+  function addGallons() {
+    if (free < 1) return;
+    if (onUseMany) onUseMany(Math.min(gallonQty, free));
+    else onUseNext();
+  }
 
   const buyCard = (
     <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand via-brand to-aqua p-4 text-primary-foreground shadow-[0_18px_36px_-22px_rgba(13,42,110,0.9)] xs:p-5">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_100%_at_0%_0%,rgba(255,255,255,0.2),transparent_55%)]" />
-      <div className="relative flex items-center gap-4">
-        <MiniBooklet count={spec.coupons} cover={spec.cover} className="w-[5.5rem] xs:w-24" />
+      <div className="relative flex items-center gap-3 xs:gap-4">
+        <MiniBooklet count={spec.coupons} cover={spec.cover} className="w-[4.75rem] shrink-0 xs:w-24" />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-f-2xs font-extrabold tracking-widest uppercase opacity-90">
-            <Ticket className="h-3.5 w-3.5" /> Gallon booklet
+            <Ticket className="h-3.5 w-3.5 shrink-0" /> Gallon booklet
           </p>
           <p className="mt-1 text-f-lg leading-tight font-extrabold">{spec.coupons} Gallons</p>
           <p className="text-f-2xs opacity-85">
@@ -1396,14 +1513,22 @@ export function BookletScreen({
           <p className="mt-1 text-[10px] font-semibold opacity-80">you save</p>
         </div>
       </div>
-      <button
-        onClick={() => onBuy(product)}
-        className="relative mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3.5 text-f-sm font-extrabold text-brand focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-brand focus-visible:outline-none"
-      >
-        <ShoppingBag className="h-4 w-4" />
-        {inCart > 0 ? `In cart (${inCart}) · Buy another` : `Buy booklet · ${formatPrice(product.price)}`}
-      </button>
-      <p className="relative mt-2 text-center text-[10px] font-semibold opacity-80">Issued instantly after payment · no delivery fee</p>
+
+      {/* − qty + · Add to cart */}
+      <div className="relative mt-4 flex flex-wrap items-center gap-2">
+        <QtyStepper value={bookletQty} max={10} onChange={setBookletQty} tone="dark" label="Number of booklets" />
+        <button
+          onClick={addBooklets}
+          className="flex min-w-[9rem] flex-1 items-center justify-center gap-2 rounded-2xl bg-white px-3 py-3 text-f-sm font-extrabold text-brand focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-brand focus-visible:outline-none"
+        >
+          <ShoppingBag className="h-4 w-4 shrink-0" />
+          <span className="truncate">Add to cart · {formatPrice(product.price * bookletQty)}</span>
+        </button>
+      </div>
+      <p className="relative mt-2 text-center text-[10px] font-semibold opacity-80">
+        {inCart > 0 ? `${inCart} in your cart · ` : ""}
+        {bookletQty * spec.coupons} gallons · issued instantly after payment
+      </p>
     </div>
   );
 
@@ -1430,13 +1555,14 @@ export function BookletScreen({
       <p className="mt-2 text-f-2xs text-muted-foreground">
         {stats.redeemed} used
         {next ? ` · use by ${formatDate(next.expiresAt)}` : ""}
+        {inCartCoupons > 0 ? ` · ${inCartCoupons} in cart` : ""}
       </p>
       {hasCoupons ? (
         <button
-          onClick={onUseNext}
+          onClick={() => setTab("buy")}
           className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-3.5 text-f-sm font-bold text-primary-foreground"
         >
-          <Droplets className="h-4 w-4" /> Order a gallon with a coupon
+          <Droplets className="h-4 w-4" /> Buy gallons with coupons
         </button>
       ) : (
         <p className="mt-4 rounded-xl bg-secondary px-3 py-2.5 text-f-xs font-semibold text-muted-foreground">
@@ -1446,16 +1572,10 @@ export function BookletScreen({
     </div>
   );
 
-  return (
-    <section className="animate-rise">
-      <BackLink label="Back" onClick={onBack} />
-      <h1 className="mt-2 text-f-xl font-extrabold tracking-tight text-foreground">E-coupons</h1>
-      <p className="mt-0.5 text-f-sm text-muted-foreground">
-        Buy {spec.coupons} gallons at once. One coupon = one 5 Gallon bottle.
-      </p>
-
-      {/* Customers with coupons see their gallons first; new customers see the booklet to buy. */}
-      <div className="mt-4 space-y-4">
+  /* ---------------------------- Tab: Current ---------------------------- */
+  const currentTab = (
+    <>
+      <div className="space-y-4">
         {hasCoupons ? (
           <>
             {myGallons}
@@ -1469,7 +1589,6 @@ export function BookletScreen({
         )}
       </div>
 
-      {/* how it works */}
       <div className="card-soft mt-6 rounded-3xl p-4">
         <h2 className="flex items-center gap-1.5 text-f-sm font-bold text-foreground">
           <Receipt className="h-4 w-4 text-brand" /> How it works
@@ -1477,8 +1596,8 @@ export function BookletScreen({
         <ol className="mt-3 space-y-3">
           {[
             ["Buy the booklet", `Pay once. You get ${spec.coupons} gallon coupons straight away.`],
-            ["Order a gallon", "Tap “Order a gallon with a coupon”. It's added to your cart for free."],
-            ["Check out", "The coupon is used when you place the order. Delivery as normal."],
+            ["Buy with coupons", "Pick how many gallons with − and +. 1 coupon = 1 gallon, free in your cart."],
+            ["Check out", "The coupons are used when you place the order. Delivery as normal."],
           ].map(([t, d], i) => (
             <li key={t} className="flex gap-2.5">
               <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand text-f-xs font-extrabold text-primary-foreground">{i + 1}</span>
@@ -1491,7 +1610,6 @@ export function BookletScreen({
         </ol>
       </div>
 
-      {/* Every coupon, right on this page. Tap "Use" to pay a 5 Gallon with it. */}
       {ordered.length > 0 && (
         <div id="my-coupons" className="scroll-mt-20">
           <h2 className="mt-7 text-f-base font-bold text-foreground">My coupons</h2>
@@ -1513,6 +1631,202 @@ export function BookletScreen({
           </div>
         </div>
       )}
+    </>
+  );
+
+  /* ------------------------ Tab: Buy with coupons ----------------------- */
+  const buyTab = (
+    <div className="space-y-4">
+      <div className="card-soft overflow-hidden rounded-3xl">
+        <div className="flex items-center gap-3 p-4">
+          <div className="product-tile grid h-24 w-24 shrink-0 place-items-center rounded-2xl">
+            <img
+              src={gallon?.image ?? gallonImg}
+              alt="Abraaj 5 Gallon"
+              className="max-h-[82%] w-auto object-contain drop-shadow-[0_8px_12px_rgba(13,42,110,0.18)]"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-f-sm font-extrabold text-foreground">Abraaj 5 Gallon</p>
+            <p className="text-f-2xs text-muted-foreground">18.9 L · returnable bottle</p>
+            <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-aqua-soft px-2 py-0.5 text-f-2xs font-bold text-aqua">
+              <Ticket className="h-3 w-3 shrink-0" /> 1 coupon = 1 gallon
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 divide-x divide-border border-y border-border bg-secondary/50 text-center">
+          {[
+            [stats.available, "coupons left"],
+            [inCartCoupons, "in cart"],
+            [free, "ready to use"],
+          ].map(([n, l]) => (
+            <div key={l as string} className="px-1 py-2.5">
+              <p className="text-f-base leading-none font-extrabold text-brand">{n}</p>
+              <p className="mt-1 truncate text-[10px] font-semibold text-muted-foreground">{l}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="p-4">
+          {free > 0 ? (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-f-xs font-bold text-foreground">How many gallons?</p>
+                  <p className="text-f-2xs text-muted-foreground">
+                    Uses {gallonQty} coupon{gallonQty === 1 ? "" : "s"} · {free - gallonQty} left after
+                  </p>
+                </div>
+                <QtyStepper value={gallonQty} max={free} onChange={setGallonQty} label="Number of gallons" />
+              </div>
+              <div className="mt-3 flex items-center justify-between rounded-xl bg-brand-soft px-3 py-2">
+                <span className="text-f-2xs font-semibold text-muted-foreground">You pay</span>
+                <span className="flex items-baseline gap-1.5">
+                  <s className="text-f-2xs text-muted-foreground">{formatPrice(gallonPrice() * gallonQty)}</s>
+                  <span className="text-f-sm font-extrabold text-brand">KWD 0.000</span>
+                </span>
+              </div>
+              <button
+                onClick={addGallons}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-3.5 text-f-sm font-bold text-primary-foreground"
+              >
+                <ShoppingBag className="h-4 w-4 shrink-0" />
+                Add {gallonQty} gallon{gallonQty === 1 ? "" : "s"} to cart
+              </button>
+            </>
+          ) : (
+            <div className="text-center">
+              <p className="text-f-xs font-semibold text-muted-foreground">
+                {stats.available > 0
+                  ? "All your coupons are already in the cart."
+                  : "You have no coupons left. Buy a booklet to get 20 gallons."}
+              </p>
+              <button
+                onClick={() => setTab("current")}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-brand px-4 py-2.5 text-f-xs font-bold text-primary-foreground"
+              >
+                <Ticket className="h-3.5 w-3.5" /> {stats.available > 0 ? "See my coupons" : "Buy a booklet"}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {inCartCoupons > 0 && (
+        <p className="flex items-center gap-2 rounded-2xl bg-aqua-soft px-3.5 py-3 text-f-2xs font-semibold text-brand">
+          <Check className="h-4 w-4 shrink-0" />
+          {inCartCoupons} gallon{inCartCoupons === 1 ? " is" : "s are"} in your cart, paid by coupons.
+        </p>
+      )}
+    </div>
+  );
+
+  /* ---------------------------- Tab: History ---------------------------- */
+  const historyTab =
+    history.length === 0 ? (
+      <div className="card-soft rounded-3xl px-4 py-10 text-center">
+        <History className="mx-auto h-8 w-8 text-muted-foreground" />
+        <p className="mt-2 text-f-sm font-bold text-foreground">No history yet</p>
+        <p className="mt-0.5 text-f-xs text-muted-foreground">Booklets you buy and coupons you use will show here.</p>
+      </div>
+    ) : (
+      <ol className="card-soft divide-y divide-border overflow-hidden rounded-3xl">
+        {history.map((h, i) => {
+          const icon =
+            h.kind === "bought" ? (
+              <ShoppingBag className="h-4 w-4" />
+            ) : h.kind === "used" ? (
+              <Droplets className="h-4 w-4" />
+            ) : (
+              <CalendarClock className="h-4 w-4" />
+            );
+          const tone =
+            h.kind === "bought"
+              ? "bg-brand text-primary-foreground"
+              : h.kind === "used"
+                ? "bg-aqua-soft text-aqua"
+                : "bg-secondary text-muted-foreground";
+          return (
+            <li key={`${h.kind}-${h.at}-${i}`} className="flex items-start gap-3 px-3.5 py-3 xs:px-4">
+              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${tone}`}>{icon}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-f-xs font-bold text-foreground">
+                  {h.kind === "bought"
+                    ? `Bought ${h.booklet.couponCount} Gallon booklet`
+                    : h.kind === "used"
+                      ? `Used ${h.codes.length} coupon${h.codes.length === 1 ? "" : "s"}`
+                      : `${h.count} coupon${h.count === 1 ? "" : "s"} expired`}
+                </span>
+                <span className="block truncate text-f-2xs text-muted-foreground">
+                  {formatDate(h.at)}
+                  {h.kind === "bought" && ` · Nº ${h.booklet.id}`}
+                  {h.kind === "used" && ` · ${h.codes.length} × 5 Gallon`}
+                  {h.kind === "expired" && ` · Nº ${h.booklet.id}`}
+                </span>
+              </span>
+              <span className="shrink-0 text-right">
+                {h.kind === "bought" ? (
+                  <>
+                    <span className="block text-f-xs font-extrabold text-foreground">{formatPrice(h.booklet.pricePaid)}</span>
+                    <span className="block text-[10px] font-bold text-aqua">+{h.booklet.couponCount} coupons</span>
+                  </>
+                ) : h.kind === "used" ? (
+                  <>
+                    <span className="block text-f-xs font-extrabold text-brand">−{h.codes.length}</span>
+                    {h.orderId && (
+                      <button
+                        onClick={() => onOpenOrder(h.orderId!)}
+                        className="block text-[10px] font-bold text-brand underline-offset-2 hover:underline"
+                      >
+                        {h.orderId}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span className="block text-f-xs font-extrabold text-muted-foreground">−{h.count}</span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    );
+
+  return (
+    <section className="animate-rise">
+      <BackLink label="Back" onClick={onBack} />
+      <h1 className="mt-2 text-f-xl font-extrabold tracking-tight text-foreground">E-coupons</h1>
+      <p className="mt-0.5 text-f-sm text-muted-foreground">
+        Buy {spec.coupons} gallons at once. One coupon = one 5 Gallon bottle.
+      </p>
+
+      {/* Tabs — top left */}
+      <div
+        role="tablist"
+        aria-label="E-coupons"
+        className="no-scrollbar mx-screen-neg px-screen mt-4 flex justify-start gap-1.5 overflow-x-auto"
+      >
+        {COUPON_TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={`shrink-0 rounded-full px-3.5 py-2 text-f-xs font-bold whitespace-nowrap transition-colors ${
+              tab === t.id ? "bg-brand text-primary-foreground" : "bg-secondary text-muted-foreground"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4" role="tabpanel">
+        {tab === "current" && currentTab}
+        {tab === "buy" && buyTab}
+        {tab === "history" && historyTab}
+      </div>
     </section>
   );
 }

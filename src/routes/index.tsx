@@ -43,14 +43,7 @@ import { NotificationsPanel } from "@/components/abraaj/NotificationsPanel";
 import { CheckoutScreen } from "@/components/abraaj/Checkout";
 import { CartCoupon } from "@/components/abraaj/Coupons";
 import { BookletBanner, BookletScreen, CartBookletCoupons } from "@/components/abraaj/Booklet";
-import {
-  ProductCard,
-  CardDesignPicker,
-  CardDesignDropdown,
-  loadCardDesign,
-  saveCardDesign,
-  type CardDesign,
-} from "@/components/abraaj/ProductCard";
+import { ProductCard } from "@/components/abraaj/ProductCard";
 import { couponByCode, type Coupon } from "@/lib/coupons";
 import { availableCoupons, bookletStats, bookletsApi, pickCoupons, type Booklet } from "@/lib/booklets";
 import { OrderDetailsScreen, OrdersScreen, TrackOrderScreen } from "@/components/abraaj/Orders";
@@ -173,18 +166,6 @@ function App() {
   const [walletTxns, setWalletTxns] = useState<WalletTxn[]>([]);
   const [session, setSession] = useState<SessionStatus>("in");
   const selectedOrder = orders.find((o) => o.id === orderId) ?? null;
-
-  // Product card design chosen by the customer (saved in localStorage).
-  const [cardDesign, setCardDesign] = useState<CardDesign>("classic");
-
-  useEffect(() => {
-    setCardDesign(loadCardDesign()); // read after mount so SSR and hydration match
-  }, []);
-
-  function changeCardDesign(d: CardDesign) {
-    setCardDesign(d);
-    saveCardDesign(d);
-  }
 
   // Floating header: hides on scroll-down, reappears on scroll-up.
   const [headerHidden, setHeaderHidden] = useState(false);
@@ -362,6 +343,24 @@ function App() {
     openScreen("cart");
   }
 
+  /** Adds `qty` 5 Gallon bottles to the cart, each paid by one e-coupon (1 coupon = 1 gallon). */
+  function payWithCoupons(qty: number) {
+    const extra = pickCoupons(booklets, qty, validPicks, now).filter((c) => usableCodes.has(c));
+    if (extra.length === 0) return;
+    const picks = [...validPicks, ...extra];
+    const gallon = byId(GALLON_ID);
+    for (let i = eligibleGallons; i < picks.length; i++) if (gallon) add(gallon);
+    setCouponPicks(picks);
+    setViewer(null);
+    openScreen("cart");
+  }
+
+  function buyBooklets(product: Product, qty: number) {
+    for (let i = 0; i < Math.max(1, qty); i++) add(product);
+    setViewer(null);
+    openScreen("cart");
+  }
+
   function removeBookletCoupon(code: string) {
     setCouponPicks((p) => p.filter((c) => c !== code));
   }
@@ -389,6 +388,7 @@ function App() {
   function placeOrder(order: Order) {
     setOrders(ordersApi.list());
     setBooklets(bookletsApi.list());
+    setWalletTxns(walletApi.list());
     setCouponPicks([]);
     setCart([]);
     setCouponCode(null);
@@ -555,7 +555,7 @@ function App() {
     if (id === "offers") openScreen("deals");
     else if (id === "bottles") goToShop("Bottles");
     else if (id === "gallons") goToShop("Gallons");
-    else if (id === "wallet") openScreen("wallet");
+    else if (id === "coupons") openCoupons();
     else if (id === "subscription") openScreen("plan");
     else if (id === "mosque") openScreen("mosque");
   }
@@ -659,8 +659,6 @@ function App() {
             subCount={subCount}
             booklets={booklets}
             onSeeBooklets={() => openCoupons()}
-            cardDesign={cardDesign}
-            onCardDesign={changeCardDesign}
           />
         )}
 
@@ -709,23 +707,17 @@ function App() {
                 ))}
               </div>
             ) : (
-              <>
-                {/* Card style selector */}
-                <CardDesignPicker value={cardDesign} onChange={changeCardDesign} />
-
-                <div className="mt-5 grid grid-cols-2 gap-2.5 xs:gap-3">
-                  {list.map((p, i) => (
-                    <ProductCard
-                      key={p.id}
-                      product={p}
-                      delay={i * 40}
-                      design={cardDesign}
-                      onOpen={() => setActive(p)}
-                      onAdd={() => add(p)}
-                    />
-                  ))}
-                </div>
-              </>
+              <div className="mt-5 grid grid-cols-2 gap-2.5 xs:gap-3">
+                {list.map((p, i) => (
+                  <ProductCard
+                    key={p.id}
+                    product={p}
+                    delay={i * 40}
+                    onOpen={() => setActive(p)}
+                    onAdd={() => add(p)}
+                  />
+                ))}
+              </div>
             )}
             {list.length === 0 && (
               <p className="mt-10 text-center text-f-sm text-muted-foreground">Nothing matches that search.</p>
@@ -793,7 +785,9 @@ function App() {
             onUnuse={removeBookletCoupon}
             onOpenOrder={(id) => openOrder(id, "order")}
             onBuy={buyBooklet}
+            onBuyMany={buyBooklets}
             onUseNext={() => payWithCoupon()}
+            onUseMany={payWithCoupons}
             onBack={() => openScreen("home")}
             appliedPromo={couponCode}
             onApplyPromo={applyCoupon}
@@ -807,6 +801,8 @@ function App() {
             coupon={coupon}
             bookletCoupons={appliedPicks}
             onRedeemFailed={() => setBooklets(bookletsApi.list())}
+            walletBalance={walletKwd}
+            points={redeemable}
             onBack={() => openScreen("cart")}
             onShop={() => goToShop()}
             onPlaced={placeOrder}
@@ -1171,8 +1167,6 @@ function HomeScreen({
   subCount,
   booklets,
   onSeeBooklets,
-  cardDesign,
-  onCardDesign,
 }: {
   onSeeAll: () => void;
   onOpen: (p: Product) => void;
@@ -1185,8 +1179,6 @@ function HomeScreen({
   subCount: number;
   booklets: Booklet[];
   onSeeBooklets: () => void;
-  cardDesign: CardDesign;
-  onCardDesign: (d: CardDesign) => void;
 }) {
   return (
     <div className="animate-rise">
@@ -1224,16 +1216,12 @@ function HomeScreen({
           See all
         </button>
       </div>
-      <CardDesignDropdown value={cardDesign} onChange={onCardDesign} />
-
       <PopularCarousel
         items={products}
         renderItem={(p) => (
           <ProductCard
             product={p}
             delay={0}
-            // "wide" spans two grid columns, so it falls back to classic inside the carousel.
-            design={cardDesign === "wide" ? "classic" : cardDesign}
             onOpen={() => onOpen(p)}
             onAdd={() => onAdd(p)}
           />

@@ -160,7 +160,8 @@ export function pointsBatches(orders: Order[], txns: WalletTxn[], now = new Date
   }
   batches.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
 
-  let used = redeemedPoints(txns);
+  // Points redeemed into the wallet (older versions) + points redeemed at checkout.
+  let used = redeemedPoints(txns) + orders.reduce((n, o) => n + (o.pricing.pointsRedeemed ?? 0), 0);
   for (const b of batches) {
     const take = Math.min(used, b.remaining);
     b.remaining -= take;
@@ -227,7 +228,17 @@ export function pointsEvents(orders: Order[], txns: WalletTxn[], now = new Date(
       title: "Redeemed to wallet",
       detail: `+KWD ${t.amount.toFixed(3)} added to your wallet`,
     }));
-  const list = [...earned, ...expired, ...redeemed].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const spent: PointsEvent[] = orders
+    .filter((o) => (o.pricing.pointsRedeemed ?? 0) > 0)
+    .map((o) => ({
+      id: `spend-${o.id}`,
+      kind: "REDEEM" as const,
+      points: -(o.pricing.pointsRedeemed ?? 0),
+      createdAt: o.createdAt,
+      title: "Redeemed at checkout",
+      detail: `−KWD ${(o.pricing.pointsDiscount ?? 0).toFixed(3)} off order ${o.id}`,
+    }));
+  const list = [...earned, ...expired, ...redeemed, ...spent].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
   const forward = batches.find((b) => !b.earnedAt);
   if (forward) {
     list.push({
@@ -318,6 +329,24 @@ export const walletApi = {
    * payment gateway (KNET, card, Apple Pay) is charged before the ledger entry
    * is written. Here the charge is simulated by the screen.
    */
+  /** Pays part (or all) of an order from the wallet balance. */
+  pay(input: { amount: number; orderId: string }): WalletTxn | null {
+    const amount = round3(Math.min(input.amount, walletBalance(loadAll())));
+    if (!(amount > 0)) return null;
+    const txn: WalletTxn = {
+      id: nextId(),
+      kind: "PAYMENT",
+      direction: "out",
+      amount,
+      createdAt: new Date().toISOString(),
+      title: "Paid for order",
+      detail: input.orderId,
+      orderId: input.orderId,
+    };
+    write(WALLET_KEY, [txn, ...loadAll()]);
+    return txn;
+  },
+
   topUp(input: { amount: number; method: WalletMethod }): WalletTxn {
     const amount = round3(input.amount);
     if (!Number.isFinite(amount) || amount < MIN_TOPUP) {

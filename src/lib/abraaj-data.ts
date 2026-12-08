@@ -15,6 +15,15 @@ import sidevideo2 from "@/assets/side-video-2.mp4";
 import moment1 from "@/assets/p-1-video.mp4";
 import moment2 from "@/assets/p-2-video.mp4";
 import moment3 from "@/assets/p1-video-white.mp4";
+import abraajBanner500 from "@/assets/abraaj-banner-500ml.jpg";
+import abraajBanner5Gal from "@/assets/abraaj-banner-5gallon.jpg";
+import abraajBanner1500 from "@/assets/abraaj-banner-1500ml.jpg";
+import sectionPureVideo from "@/assets/video/section-pure.mp4";
+import sectionPurePoster from "@/assets/video/section-pure-poster.jpg";
+import sectionAlkalineVideo from "@/assets/video/section-alkaline.mp4";
+import sectionAlkalinePoster from "@/assets/video/section-alkaline-poster.jpg";
+import sectionGallonsVideo from "@/assets/video/section-gallons.mp4";
+import sectionGallonsPoster from "@/assets/video/section-gallons-poster.jpg";
 
 export type Product = {
   id: string;
@@ -334,10 +343,51 @@ export type HeroSlide = {
   /** Optional: when provided, the video plays full-bleed instead of the image. */
   video?: string;
   poster?: string;
+  /**
+   * Optional: the image is a finished banner artwork (logo, copy and product
+   * already designed in). It is shown full-bleed without the gradient / text
+   * overlay, and the whole slide is tappable.
+   */
+  artwork?: boolean;
+  /** Optional CSS object-position for the image, to keep the product in frame. */
+  imagePosition?: string;
   link: HeroLink;
 };
 
 export const heroSlides: HeroSlide[] = [
+  {
+    badge: "Abraaj water",
+    title: "Pure. Safe. Refreshing.",
+    subtitle: "Abraaj 500 ml bottles.",
+    ctaLabel: "Shop now",
+    image: abraajBanner500,
+    imageAlt: "Abraaj Water 500 ml bottle — pure water, safe & healthy, cool refreshment, eco friendly",
+    artwork: true,
+    imagePosition: "35% center",
+    link: { type: "product", productId: "ml500" },
+  },
+  {
+    badge: "Abraaj water",
+    title: "5 gallon, delivered",
+    subtitle: "Abraaj 5 gallon bottle.",
+    ctaLabel: "Order now",
+    image: abraajBanner5Gal,
+    imageAlt: "Abraaj Water 5 gallon bottle — pure water, safe & healthy, cool refreshment, eco friendly",
+    artwork: true,
+    imagePosition: "35% center",
+    link: { type: "product", productId: "gal5" },
+  },
+  {
+    badge: "Abraaj water",
+    title: "Abraaj 1.5 L",
+    subtitle: "Pure refreshment.",
+    ctaLabel: "Shop now",
+    image: abraajBanner1500,
+    imageAlt: "Abraaj Water 1.5 L bottle on a rock with a water splash",
+    artwork: true,
+    imagePosition: "35% center",
+    link: { type: "product", productId: "l15" },
+  },
   {
     badge: "Subscribe & save",
     title: "Up to 15% off every delivery",
@@ -407,8 +457,8 @@ export const showcases: Showcase[] = [
     badge: "Compact to carry",
     ribbon: "Return refreshed",
     tone: "blue",
-    video: sidevideo1,
-    poster: video1Poster,
+    video: sectionPureVideo,
+    poster: sectionPurePoster,
     productIds: ["ml200", "ml500"],
     filter: "Bottles",
   },
@@ -420,7 +470,8 @@ export const showcases: Showcase[] = [
     badge: "Balanced pH 8+",
     ribbon: "Stay balanced",
     tone: "green",
-     video: sidevideo2,
+    video: sectionAlkalineVideo,
+    poster: sectionAlkalinePoster,
     // Single bottle + case: the only Alkaline size.
     productIds: ["alk330x1", "alk330"],
     filter: "Alkaline",
@@ -433,7 +484,8 @@ export const showcases: Showcase[] = [
     badge: "Sealed at source",
     ribbon: "Return refreshed",
     tone: "red",
-    video: sidevideo1,
+    video: sectionGallonsVideo,
+    poster: sectionGallonsPoster,
     productIds: ["gal5", "gal5x2"],
     filter: "Gallons",
   },

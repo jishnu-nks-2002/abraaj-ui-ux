@@ -1,5 +1,6 @@
-import video1 from "@/assets/video/video-1.mp4";
-import video1Poster from "@/assets/video/video-1-poster.jpg";
+// Portrait (9:16) Abraaj bottle animation used as the full-screen preloader.
+import video1 from "@/assets/video/preloader-portrait.mp4";
+import video1Poster from "@/assets/video/preloader-portrait-poster.jpg";
 
 const words = ["Pure.", "Fresh.", "Delivered."];
 

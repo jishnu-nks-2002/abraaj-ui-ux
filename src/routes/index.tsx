@@ -8,6 +8,7 @@ import {
   Home,
   Menu,
   Minus,
+  Pencil,
   Plus,
   Repeat,
   Search,
@@ -61,6 +62,7 @@ import {
 } from "@/lib/cart";
 import { ORDER_STATUS_LABEL, formatDate, ordersApi, subscriptionDates, subscriptionsApi, type Order } from "@/lib/orders";
 import { authApi, type SessionStatus } from "@/lib/auth";
+import { DEFAULT_PROFILE, profileApi, profileInitials, validateProfile, type Profile, type ProfileErrors } from "@/lib/profile";
 import {
   WalletError,
   POINTS_VALID_MONTHS,
@@ -165,6 +167,8 @@ function App() {
   // Wallet ledger and session. Read after mount so SSR and hydration match.
   const [walletTxns, setWalletTxns] = useState<WalletTxn[]>([]);
   const [session, setSession] = useState<SessionStatus>("in");
+  // Customer profile shown (and editable) on the Account screen.
+  const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
   const selectedOrder = orders.find((o) => o.id === orderId) ?? null;
 
   // Floating header: hides on scroll-down, reappears on scroll-up.
@@ -210,6 +214,7 @@ function App() {
     setMosqueOrders(mosqueOrdersApi.list());
     setBooklets(bookletsApi.list());
     setWalletTxns(walletApi.list());
+    setProfile(profileApi.get());
   }
 
   useEffect(() => {
@@ -534,6 +539,7 @@ function App() {
     setBooklets([]);
     setWalletTxns([]);
     setNotifications([]);
+    setProfile(DEFAULT_PROFILE);
     setSession("deleted");
     window.scrollTo({ top: 0 });
   }
@@ -862,6 +868,8 @@ function App() {
             onPointsHistory={() => openScreen("pointshistory")}
             onLogout={logOut}
             onDeleteAccount={deleteAccount}
+            profile={profile}
+            onSaveProfile={(p) => setProfile(profileApi.save(p))}
           />
         )}
 
@@ -1354,6 +1362,8 @@ function HeroCarousel({
   const [paused, setPaused] = useState(false);
   const dragStartX = useRef<number | null>(null);
   const dragDeltaX = useRef(0);
+  // Set when a swipe ends, so the click that follows it doesn't open the slide link.
+  const wasDragged = useRef(false);
 
   useEffect(() => {
     if (paused || slides.length <= 1) return;
@@ -1380,6 +1390,7 @@ function HeroCarousel({
 
   function onPointerUp() {
     if (dragStartX.current === null) return;
+    wasDragged.current = Math.abs(dragDeltaX.current) > 8;
     if (dragDeltaX.current > 40) goTo(index - 1);
     else if (dragDeltaX.current < -40) goTo(index + 1);
     dragStartX.current = null;
@@ -1403,9 +1414,34 @@ function HeroCarousel({
           {slides.map((s, i) => (
             <div
               key={i}
-              className="relative h-[clamp(14rem,46vh,19rem)] w-full shrink-0 overflow-hidden"
+              className="relative aspect-[16/9] max-h-[13.5rem] w-full shrink-0 overflow-hidden"
             >
-              {s.video ? (
+              {s.artwork ? (
+                /* Finished banner artwork: shown as-is (no overlay), cropped so the
+                   logo and the product both stay in frame; the whole slide is the link. */
+                <button
+                  type="button"
+                  aria-label={`${s.title} — ${s.ctaLabel}`}
+                  onClick={() => {
+                    if (wasDragged.current) {
+                      wasDragged.current = false;
+                      return;
+                    }
+                    onSlideClick(s.link);
+                  }}
+                  className="absolute inset-0 block h-full w-full cursor-pointer"
+                >
+                  <img
+                    src={s.image}
+                    alt={s.imageAlt}
+                    className="absolute inset-0 h-full w-full object-cover select-none"
+                    style={{ objectPosition: s.imagePosition ?? "center" }}
+                    loading={i === 0 ? "eager" : "lazy"}
+                    decoding="async"
+                    draggable={false}
+                  />
+                </button>
+              ) : s.video ? (
                 <video
                   className="absolute inset-0 h-full w-full object-cover"
                   src={s.video}
@@ -1425,10 +1461,12 @@ function HeroCarousel({
                 />
               )}
 
+              {!s.artwork && (
+              <>
               <div className="absolute inset-0 bg-gradient-to-t from-brand/85 via-brand/15 to-transparent" />
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_100%_at_0%_0%,rgba(255,255,255,0.14),transparent_55%)]" />
 
-              <div className="px-screen absolute inset-x-0 bottom-0 pb-6 xs:pb-8">
+              <div className="px-screen absolute inset-x-0 bottom-0 pb-5 xs:pb-6">
                 <span className="rounded-full bg-white/15 px-2 py-0.5 text-f-2xs font-bold tracking-wide text-white uppercase ring-1 ring-inset ring-white/25 backdrop-blur-sm">
                   {s.badge}
                 </span>
@@ -1443,6 +1481,8 @@ function HeroCarousel({
                   {s.ctaLabel} <ChevronRight className="h-3 w-3" />
                 </button>
               </div>
+              </>
+              )}
             </div>
           ))}
         </div>
@@ -1956,6 +1996,8 @@ function AccountScreen({
   onPointsHistory,
   onLogout,
   onDeleteAccount,
+  profile,
+  onSaveProfile,
 }: {
   points: number;
   /** Next lot of points to expire, if any. */
@@ -1972,7 +2014,10 @@ function AccountScreen({
   onPointsHistory: () => void;
   onLogout: () => void;
   onDeleteAccount: () => void;
+  profile: Profile;
+  onSaveProfile: (p: Profile) => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const handlers: Record<string, (() => void) | undefined> = {
     "My subscriptions": onPlan,
     "Order history": onOrders,
@@ -1985,13 +2030,33 @@ function AccountScreen({
       <h1 className="mt-1 text-f-xl font-extrabold tracking-tight text-foreground">Account</h1>
       <div className="card-soft mt-4 flex items-center gap-3 rounded-3xl p-3.5 xs:p-4">
         <div className="bg-brand-soft grid h-12 w-12 shrink-0 place-items-center rounded-full text-f-sm font-extrabold text-brand">
-          AH
+          {profileInitials(profile.name)}
         </div>
-        <div className="min-w-0">
-          <p className="truncate text-f-sm font-bold text-foreground">Ahmed H.</p>
-          <p className="truncate text-f-xs text-muted-foreground">Al Barsha 2, Dubai</p>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-f-sm font-bold text-foreground">{profile.name}</p>
+          <p className="truncate text-f-xs text-muted-foreground">{profile.address}</p>
+          <p className="truncate text-f-2xs text-muted-foreground">{profile.phone}</p>
         </div>
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          aria-label="Edit profile"
+          className="flex shrink-0 items-center gap-1 rounded-full bg-secondary px-3 py-2 text-f-2xs font-bold text-brand focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
+        >
+          <Pencil className="h-3.5 w-3.5" /> Edit
+        </button>
       </div>
+
+      {editing && (
+        <EditProfileSheet
+          profile={profile}
+          onClose={() => setEditing(false)}
+          onSave={(p) => {
+            onSaveProfile(p);
+            setEditing(false);
+          }}
+        />
+      )}
 
       <div className="mt-3 grid grid-cols-2 gap-2.5 xs:gap-3">
         <button
@@ -2056,6 +2121,113 @@ function AccountScreen({
 
       <AccountSessionActions walletBalance={walletKwd} points={points} onLogout={onLogout} onDelete={onDeleteAccount} />
     </section>
+  );
+}
+
+/** Bottom sheet for editing the customer's name, mobile, email and delivery address. */
+function EditProfileSheet({
+  profile,
+  onClose,
+  onSave,
+}: {
+  profile: Profile;
+  onClose: () => void;
+  onSave: (p: Profile) => void;
+}) {
+  const [form, setForm] = useState<Profile>(profile);
+  const [errors, setErrors] = useState<ProfileErrors>({});
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  function set<K extends keyof Profile>(key: K, value: string) {
+    setForm((f) => ({ ...f, [key]: value }));
+    if (errors[key])
+      setErrors((e) => {
+        const next = { ...e };
+        delete next[key];
+        return next;
+      });
+  }
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const found = validateProfile(form);
+    setErrors(found);
+    if (Object.keys(found).length === 0) onSave(form);
+  }
+
+  const fields: { key: keyof Profile; label: string; type: string; autoComplete: string; inputMode?: "tel" | "email" | undefined }[] = [
+    { key: "name", label: "Full name", type: "text", autoComplete: "name" },
+    { key: "phone", label: "Mobile number", type: "tel", autoComplete: "tel", inputMode: "tel" },
+    { key: "email", label: "Email (optional)", type: "email", autoComplete: "email", inputMode: "email" },
+    { key: "address", label: "Delivery address", type: "text", autoComplete: "street-address" },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-foreground/40" role="dialog" aria-modal="true" aria-label="Edit profile">
+      <button aria-label="Close" className="absolute inset-0" onClick={onClose} />
+      <form
+        onSubmit={submit}
+        noValidate
+        className="animate-sheet no-scrollbar px-screen relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[22px] bg-background pt-5 pb-[max(2rem,env(safe-area-inset-bottom))]"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="absolute top-4 right-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-secondary text-foreground"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <h2 className="text-f-lg font-extrabold text-foreground">Edit profile</h2>
+        <p className="mt-0.5 text-f-xs text-muted-foreground">These details are used for your deliveries.</p>
+
+        <div className="bg-brand-soft mx-auto mt-4 grid h-16 w-16 place-items-center rounded-full text-f-lg font-extrabold text-brand">
+          {profileInitials(form.name)}
+        </div>
+
+        <div className="mt-4 space-y-3">
+          {fields.map((f) => (
+            <label key={f.key} className="block">
+              <span className="text-f-xs font-bold text-foreground">{f.label}</span>
+              <input
+                type={f.type}
+                inputMode={f.inputMode}
+                autoComplete={f.autoComplete}
+                value={form[f.key]}
+                onChange={(e) => set(f.key, e.target.value)}
+                aria-invalid={!!errors[f.key]}
+                /* 16px minimum stops iOS Safari zooming in on focus. */
+                className={`mt-1.5 w-full rounded-xl border bg-secondary/50 px-3.5 py-3 text-base text-foreground outline-none focus:border-brand focus:bg-background ${
+                  errors[f.key] ? "border-[#d31245]" : "border-border"
+                }`}
+              />
+              {errors[f.key] && <span className="mt-1 block text-f-2xs font-semibold text-[#d31245]">{errors[f.key]}</span>}
+            </label>
+          ))}
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-2xl border border-border bg-background py-3.5 text-f-sm font-bold text-foreground"
+          >
+            Cancel
+          </button>
+          <button type="submit" className="rounded-2xl bg-brand py-3.5 text-f-sm font-bold text-primary-foreground">
+            Save changes
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
 
